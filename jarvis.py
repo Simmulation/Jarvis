@@ -87,24 +87,33 @@ def main():
 
         if "jarvis" in user_input:
             play_beep()  # Beep when starting to listen for command
-            speak("Yes, sir? How can I assist you?")
 
-            # Now listen for the actual command
-            command = listen()
+            # Check if there's a command after "jarvis"
+            if len(user_input.split("jarvis")) > 1 and user_input.split("jarvis")[1].strip():
+                # Remove "jarvis" and send the rest to Hermes
+                command = user_input.replace("jarvis", "").strip()
+                hermes_reply = send_to_hermes(command)
 
-            if not command:
-                continue
+                if hermes_reply is not None:
+                    speak(hermes_reply)
+            else:
+                # Only "jarvis" was said, ask how to assist
+                speak("Yes, sir? How can I assist you?")
 
-            if "goodbye" in command:
-                speak("Goodbye, sir.")
-                break
+                # Now listen for the actual command
+                command = listen()
 
-            hermes_reply = send_to_hermes(command)
+                if not command:
+                    continue
 
-            if hermes_reply is None:
-                continue
+                if "goodbye" in command:
+                    speak("Goodbye, sir.")
+                    break
 
-            speak(hermes_reply)
+                hermes_reply = send_to_hermes(command)
+
+                if hermes_reply is not None:
+                    speak(hermes_reply)
 
 if __name__ == "__main__":
     main()
