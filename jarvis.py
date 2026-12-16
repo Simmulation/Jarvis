@@ -8,7 +8,7 @@ import time
 import asyncio
 import edge_tts
 import requests
-from playsound import playsound
+from playsound3 import playsound
 from io import BytesIO
 
 # Load environment variables

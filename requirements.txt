@@ -4,4 +4,4 @@ pyaudio
 openai
 python-dotenv
 edge-tts
-playsound
+playsound3
