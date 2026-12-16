@@ -92,6 +92,9 @@ def main():
             if len(user_input.split("jarvis")) > 1 and user_input.split("jarvis")[1].strip():
                 # Remove "jarvis" and send the rest to Hermes
                 command = user_input.replace("jarvis", "").strip()
+                if "goodbye" in command:
+                    speak("Goodbye, sir.")
+                    break
                 hermes_reply = send_to_hermes(command)
 
                 if hermes_reply is not None:
