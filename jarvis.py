@@ -3,6 +3,8 @@ import speech_recognition as sr
 import pyttsx3
 from openai import OpenAI
 from dotenv import load_dotenv
+import winsound
+import time
 
 # Load environment variables
 load_dotenv()
@@ -19,6 +21,10 @@ engine = pyttsx3.init()
 # Conversation history
 conversation_history = []
 
+def play_beep():
+    # Play a short beep sound (1000Hz for 50ms)
+    winsound.Beep(1000, 50)
+
 def listen():
     recognizer = sr.Recognizer()
     with sr.Microphone() as source:
@@ -30,7 +36,6 @@ def listen():
         print(f"You said: {text}")
         return text.lower()
     except sr.UnknownValueError:
-        print("Sorry, I didn't catch that.")
         return ""
     except sr.RequestError as e:
         print(f"Could not request results; {e}")
@@ -70,25 +75,36 @@ def send_to_hermes(prompt):
         return None
 
 def main():
-    speak("Hello, sir. How can I assist you today?")
+    speak("Hello, sir. I'm online and ready. Say 'Jarvis' to wake me up.")
 
     while True:
+        # Continuously listen for wake word
         user_input = listen()
 
         if not user_input:
             continue
 
-        if "goodbye" in user_input:
-            speak("Goodbye, sir.")
-            break
+        if "jarvis" in user_input:
+            play_beep()  # Beep when starting to listen for command
+            speak("Yes, sir? How can I assist you?")
 
-        hermes_reply = send_to_hermes(user_input)
+            # Now listen for the actual command
+            command = listen()
 
-        if hermes_reply is None:
-            speak("My systems are offline, sir.")
-            break
+            if not command:
+                continue
 
-        speak(hermes_reply)
+            if "goodbye" in command:
+                speak("Goodbye, sir.")
+                break
+
+            hermes_reply = send_to_hermes(command)
+
+            if hermes_reply is None:
+                speak("My systems are offline, sir.")
+                break
+
+            speak(hermes_reply)
 
 if __name__ == "__main__":
     main()
