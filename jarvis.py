@@ -5,6 +5,11 @@ from openai import OpenAI
 from dotenv import load_dotenv
 import winsound
 import time
+import asyncio
+import edge_tts
+import requests
+from playsound import playsound
+from io import BytesIO
 
 # Load environment variables
 load_dotenv()
@@ -15,8 +20,9 @@ client = OpenAI(
     api_key=os.getenv("HERMES_API_KEY")
 )
 
-# Initialize text-to-speech engine
+# Initialize text-to-speech engines
 engine = pyttsx3.init()
+edge_voice = "en-GB-RyanNeural"
 
 # Conversation history
 conversation_history = []
@@ -43,8 +49,43 @@ def listen():
 
 def speak(text):
     print(f"Jarvis: {text}")
-    engine.say(text)
-    engine.runAndWait()
+
+    # Try Edge TTS first
+    if has_internet():
+        try:
+            asyncio.run(play_edge_tts(text))
+            return
+        except Exception as e:
+            print(f"Edge TTS failed: {e}")
+
+    # Fallback to pyttsx3
+    try:
+        engine.say(text)
+        engine.runAndWait()
+    except Exception as e:
+        print(f"pyttsx3 failed: {e}")
+
+def has_internet():
+    try:
+        requests.get("http://www.google.com", timeout=5)
+        return True
+    except requests.ConnectionError:
+        return False
+
+async def play_edge_tts(text):
+    communicate = edge_tts.Communicate(text, edge_voice)
+
+    # Create a temporary audio file in memory
+    audio_buffer = BytesIO()
+
+    def write_stream(data):
+        audio_buffer.write(data)
+
+    await communicate.save(audio_buffer, write_stream)
+
+    # Play the audio from memory
+    audio_buffer.seek(0)
+    playsound(audio_buffer)
 
 def send_to_hermes(prompt):
     try:
