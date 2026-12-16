@@ -1,5 +1,23 @@
+import os
 import speech_recognition as sr
 import pyttsx3
+from openai import OpenAI
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+# Initialize OpenAI client
+client = OpenAI(
+    base_url="http://127.0.0.1:8642/v1",
+    api_key=os.getenv("HERMES_API_KEY")
+)
+
+# Initialize text-to-speech engine
+engine = pyttsx3.init()
+
+# Conversation history
+conversation_history = []
 
 def listen():
     recognizer = sr.Recognizer()
@@ -10,16 +28,67 @@ def listen():
     try:
         text = recognizer.recognize_google(audio)
         print(f"You said: {text}")
-        speak(text)
+        return text.lower()
     except sr.UnknownValueError:
         print("Sorry, I didn't catch that.")
+        return ""
     except sr.RequestError as e:
         print(f"Could not request results; {e}")
+        return ""
 
 def speak(text):
-    engine = pyttsx3.init()
+    print(f"Jarvis: {text}")
     engine.say(text)
     engine.runAndWait()
 
+def send_to_hermes(prompt):
+    try:
+        # Add user prompt to conversation history
+        conversation_history.append({"role": "user", "content": prompt})
+
+        # Prepare messages for the API
+        messages = [
+            {"role": "system", "content": "You are Hermes, a helpful AI assistant."}
+        ]
+        messages.extend(conversation_history)
+
+        # Send request to Hermes
+        response = client.chat.completions.create(
+            model="hermes-agent",
+            messages=messages
+        )
+
+        # Get the assistant's reply
+        reply = response.choices[0].message.content
+
+        # Add assistant's reply to conversation history
+        conversation_history.append({"role": "assistant", "content": reply})
+
+        return reply
+    except Exception as e:
+        print(f"Error communicating with Hermes: {e}")
+        return None
+
+def main():
+    speak("Hello, sir. How can I assist you today?")
+
+    while True:
+        user_input = listen()
+
+        if not user_input:
+            continue
+
+        if "goodbye" in user_input:
+            speak("Goodbye, sir.")
+            break
+
+        hermes_reply = send_to_hermes(user_input)
+
+        if hermes_reply is None:
+            speak("My systems are offline, sir.")
+            break
+
+        speak(hermes_reply)
+
 if __name__ == "__main__":
-    listen()
+    main()
