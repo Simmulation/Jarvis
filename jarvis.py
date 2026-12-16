@@ -53,7 +53,7 @@ def send_to_hermes(prompt):
 
         # Prepare messages for the API
         messages = [
-            {"role": "system", "content": "You are Hermes, a helpful AI assistant."}
+            {"role": "system", "content": "You are Jarvis, a calm, witty British butler who calls me sir and keeps spoken answers under 3 sentences."}
         ]
         messages.extend(conversation_history)
 
@@ -72,6 +72,7 @@ def send_to_hermes(prompt):
         return reply
     except Exception as e:
         print(f"Error communicating with Hermes: {e}")
+        speak("My systems are offline, sir")
         return None
 
 def main():
@@ -101,8 +102,7 @@ def main():
             hermes_reply = send_to_hermes(command)
 
             if hermes_reply is None:
-                speak("My systems are offline, sir.")
-                break
+                continue
 
             speak(hermes_reply)
 
