@@ -33,6 +33,47 @@
         import { CopyShader } from 'three/addons/shaders/CopyShader.js';
         import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
+        // WebSocket connection
+        let socket = null;
+        let reconnectAttempts = 0;
+        const maxReconnectAttempts = 5;
+        let currentState = "idle";
+        let currentLevel = 0;
+
+        function connectWebSocket() {
+            socket = new WebSocket('ws://localhost:8765');
+
+            socket.onopen = () => {
+                console.log('Connected to WebSocket server');
+                reconnectAttempts = 0;
+            };
+
+            socket.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    currentState = data.state;
+                    currentLevel = data.level;
+                } catch (e) {
+                    console.error('Error parsing WebSocket message:', e);
+                }
+            };
+
+            socket.onclose = () => {
+                console.log('WebSocket disconnected, attempting to reconnect...');
+                if (reconnectAttempts < maxReconnectAttempts) {
+                    reconnectAttempts++;
+                    setTimeout(connectWebSocket, 2000);
+                }
+            };
+
+            socket.onerror = (error) => {
+                console.error('WebSocket error:', error);
+            };
+        }
+
+        // Connect to WebSocket when page loads
+        connectWebSocket();
+
         // Scene setup
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
@@ -143,12 +184,45 @@
         // Camera position - moved back to see the orb
         camera.position.z = 15;
 
-        // Animation loop
+        // Animation parameters
         let rotationSpeed = 0.005;
         let ringRotation = 0;
+        let pulseScale = 1;
+        let pulseDirection = 0.01;
+        let particleSwirl = 0;
+        let particleSwirlSpeed = 0.01;
 
+        // State-specific animation parameters
+        function updateAnimationParameters() {
+            switch (currentState) {
+                case "idle":
+                    rotationSpeed = 0.002;
+                    ringRotation = 0;
+                    pulseDirection = 0.005;
+                    particleSwirlSpeed = 0.005;
+                    break;
+                case "listening":
+                    rotationSpeed = 0.01;
+                    ringRotation = 0;
+                    pulseDirection = 0.01;
+                    particleSwirlSpeed = 0.01;
+                    break;
+                case "thinking":
+                    rotationSpeed = 0.005;
+                    particleSwirlSpeed = 0.02;
+                    break;
+                case "speaking":
+                    rotationSpeed = 0.005;
+                    pulseDirection = currentLevel * 0.02;
+                    break;
+            }
+        }
+
+        // Animation loop
         function animate() {
             requestAnimationFrame(animate);
+
+            updateAnimationParameters();
 
             // Rotate core
             core.rotation.y += rotationSpeed;
@@ -157,21 +231,59 @@
             ring1.rotation.y += rotationSpeed * 0.5;
             ring2.rotation.y -= rotationSpeed * 0.3;
 
+            // Pulse effect for speaking state
+            if (currentState === "speaking") {
+                pulseScale += pulseDirection;
+                if (pulseScale > 1.2 || pulseScale < 0.8) {
+                    pulseDirection *= -1;
+                }
+                core.scale.set(pulseScale, pulseScale, pulseScale);
+            } else {
+                core.scale.set(1, 1, 1);
+            }
+
             // Animate particles
             const positions = particleSystem.geometry.attributes.position.array;
-            for (let i = 0; i < positions.length; i += 3) {
-                positions[i] += (Math.random() - 0.5) * 0.02;
-                positions[i + 1] += (Math.random() - 0.5) * 0.02;
-                positions[i + 2] += (Math.random() - 0.5) * 0.02;
 
-                // Keep particles within bounds
-                if (positions[i] > 5) positions[i] = -5;
-                if (positions[i] < -5) positions[i] = 5;
-                if (positions[i + 1] > 5) positions[i + 1] = -5;
-                if (positions[i + 1] < -5) positions[i + 1] = 5;
-                if (positions[i + 2] > 5) positions[i + 2] = -5;
-                if (positions[i + 2] < -5) positions[i + 2] = 5;
+            if (currentState === "thinking") {
+                // Swirl particles inward
+                particleSwirl += particleSwirlSpeed;
+                for (let i = 0; i < positions.length; i += 3) {
+                    const x = positions[i];
+                    const y = positions[i + 1];
+                    const z = positions[i + 2];
+
+                    // Move particles toward center
+                    positions[i] = x * 0.98;
+                    positions[i + 1] = y * 0.98;
+                    positions[i + 2] = z * 0.98;
+
+                    // Add swirl motion
+                    positions[i] += Math.sin(particleSwirl + i) * 0.01;
+                    positions[i + 1] += Math.cos(particleSwirl + i) * 0.01;
+
+                    // Keep particles within bounds
+                    if (Math.abs(positions[i]) > 5) positions[i] = Math.sign(positions[i]) * 5;
+                    if (Math.abs(positions[i + 1]) > 5) positions[i + 1] = Math.sign(positions[i + 1]) * 5;
+                    if (Math.abs(positions[i + 2]) > 5) positions[i + 2] = Math.sign(positions[i + 2]) * 5;
+                }
+            } else {
+                // Normal particle movement
+                for (let i = 0; i < positions.length; i += 3) {
+                    positions[i] += (Math.random() - 0.5) * 0.02;
+                    positions[i + 1] += (Math.random() - 0.5) * 0.02;
+                    positions[i + 2] += (Math.random() - 0.5) * 0.02;
+
+                    // Keep particles within bounds
+                    if (positions[i] > 5) positions[i] = -5;
+                    if (positions[i] < -5) positions[i] = 5;
+                    if (positions[i + 1] > 5) positions[i + 1] = -5;
+                    if (positions[i + 1] < -5) positions[i + 1] = 5;
+                    if (positions[i + 2] > 5) positions[i + 2] = -5;
+                    if (positions[i + 2] < -5) positions[i + 2] = 5;
+                }
             }
+
             particleSystem.geometry.attributes.position.needsUpdate = true;
 
             // Render with bloom effect if available, otherwise use regular renderer

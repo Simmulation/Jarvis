@@ -10,6 +10,9 @@ import edge_tts
 import requests
 from playsound3 import playsound
 from io import BytesIO
+import threading
+import websockets
+import json
 
 # Load environment variables
 load_dotenv()
@@ -27,6 +30,10 @@ edge_voice = "en-GB-RyanNeural"
 # Conversation history
 conversation_history = []
 
+# WebSocket state
+websocket_server = None
+websocket_clients = set()
+
 def play_beep():
     # Play a short beep sound (1000Hz for 50ms)
     winsound.Beep(1000, 50)
@@ -35,6 +42,7 @@ def listen():
     recognizer = sr.Recognizer()
     with sr.Microphone() as source:
         print("Listening...")
+        update_state("listening", 0)
         audio = recognizer.listen(source)
 
     try:
@@ -49,6 +57,7 @@ def listen():
 
 def speak(text):
     print(f"Jarvis: {text}")
+    update_state("speaking", 0.5)
 
     # Try Edge TTS first
     if has_internet():
@@ -89,6 +98,7 @@ async def play_edge_tts(text):
 
 def send_to_hermes(prompt):
     try:
+        update_state("thinking", 0.3)
         # Add user prompt to conversation history
         conversation_history.append({"role": "user", "content": prompt})
 
@@ -116,8 +126,38 @@ def send_to_hermes(prompt):
         speak("My systems are offline, sir")
         return None
 
+def update_state(state, level):
+    if websocket_server:
+        message = json.dumps({"state": state, "level": level})
+        asyncio.run(broadcast(message))
+
+async def broadcast(message):
+    if websocket_clients:
+        await asyncio.wait([client.send(message) for client in websocket_clients])
+
+async def websocket_handler(websocket, path):
+    websocket_clients.add(websocket)
+    try:
+        async for message in websocket:
+            pass  # Just keep connection alive
+    finally:
+        websocket_clients.remove(websocket)
+
+def start_websocket_server():
+    global websocket_server
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    start_server = websockets.serve(websocket_handler, "localhost", 8765)
+    websocket_server = loop.run_until_complete(start_server)
+    loop.run_forever()
+
 def main():
+    # Start WebSocket server in background thread
+    websocket_thread = threading.Thread(target=start_websocket_server, daemon=True)
+    websocket_thread.start()
+
     speak("Hello, sir. I'm online and ready. Say 'Jarvis' to wake me up.")
+    update_state("idle", 0)
 
     while True:
         # Continuously listen for wake word
@@ -144,6 +184,7 @@ def main():
 
             if "goodbye" in command:
                 speak("Goodbye, sir.")
+                update_state("idle", 0)
                 break
 
             hermes_reply = send_to_hermes(command)
