@@ -9,7 +9,7 @@ import asyncio
 import edge_tts
 import requests
 from playsound3 import playsound
-from io import BytesIO
+import tempfile
 import threading
 import websockets
 import json
@@ -31,7 +31,7 @@ edge_voice = "en-GB-RyanNeural"
 conversation_history = []
 
 # WebSocket state
-websocket_server = None
+websocket_loop = None
 websocket_clients = set()
 
 def play_beep():
@@ -57,22 +57,25 @@ def listen():
 
 def speak(text):
     print(f"Jarvis: {text}")
-    set_state("speaking")
+    set_state("speaking", 0.7)
 
-    # Try Edge TTS first
-    if has_internet():
-        try:
-            asyncio.run(play_edge_tts(text))
-            return
-        except Exception as e:
-            print(f"Edge TTS failed: {e}")
-
-    # Fallback to pyttsx3
     try:
-        engine.say(text)
-        engine.runAndWait()
-    except Exception as e:
-        print(f"pyttsx3 failed: {e}")
+        # Try Edge TTS first
+        if has_internet():
+            try:
+                asyncio.run(play_edge_tts(text))
+                return
+            except Exception as e:
+                print(f"Edge TTS failed: {e}")
+
+        # Fallback to pyttsx3
+        try:
+            engine.say(text)
+            engine.runAndWait()
+        except Exception as e:
+            print(f"pyttsx3 failed: {e}")
+    finally:
+        set_state("idle")
 
 def has_internet():
     try:
@@ -84,17 +87,17 @@ def has_internet():
 async def play_edge_tts(text):
     communicate = edge_tts.Communicate(text, edge_voice)
 
-    # Create a temporary audio file in memory
-    audio_buffer = BytesIO()
-
-    def write_stream(data):
-        audio_buffer.write(data)
-
-    await communicate.save(audio_buffer, write_stream)
-
-    # Play the audio from memory
-    audio_buffer.seek(0)
-    playsound(audio_buffer)
+    # Save speech to a temporary mp3 file, play it, then delete it
+    fd, path = tempfile.mkstemp(suffix=".mp3")
+    os.close(fd)
+    try:
+        await communicate.save(path)
+        playsound(path)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 def send_to_hermes(prompt):
     try:
@@ -127,35 +130,52 @@ def send_to_hermes(prompt):
         return None
 
 def set_state(state, level=0):
-    if websocket_server:
-        message = json.dumps({"state": state, "level": level})
-        asyncio.run_coroutine_threadsafe(broadcast(message), websocket_server)
+    # Send the current state to the hologram page (safe to call from any thread)
+    if websocket_loop is None:
+        return
+    message = json.dumps({"state": state, "level": level})
+    try:
+        asyncio.run_coroutine_threadsafe(broadcast(message), websocket_loop)
+    except Exception as e:
+        print(f"Hologram update failed: {e}")
 
 async def broadcast(message):
     if websocket_clients:
-        await asyncio.wait([client.send(message) for client in websocket_clients])
+        await asyncio.gather(
+            *[client.send(message) for client in list(websocket_clients)],
+            return_exceptions=True,
+        )
 
 async def websocket_handler(websocket):
     websocket_clients.add(websocket)
     try:
-        async for message in websocket:
+        async for _ in websocket:
             pass  # Just keep connection alive
+    except Exception:
+        pass
     finally:
-        websocket_clients.remove(websocket)
+        websocket_clients.discard(websocket)
+
+async def run_websocket_server():
+    async with websockets.serve(websocket_handler, "localhost", 8765):
+        print("Hologram link online: ws://localhost:8765")
+        await asyncio.Future()  # run forever
 
 def start_websocket_server():
-    global websocket_server
+    global websocket_loop
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    start_server = websockets.serve(websocket_handler, "localhost", 8765)
-    websocket_server = loop.run_until_complete(start_server)
-    print("Hologram link online: ws://localhost:8765")
-    loop.run_until_complete(asyncio.Future())
+    websocket_loop = loop
+    try:
+        loop.run_until_complete(run_websocket_server())
+    except Exception as e:
+        print(f"Hologram link failed to start: {e}")
 
 def main():
     # Start WebSocket server in background thread
     websocket_thread = threading.Thread(target=start_websocket_server, daemon=True)
     websocket_thread.start()
+    time.sleep(1)  # give the hologram link a moment to start
 
     speak("Hello, sir. I'm online and ready. Say 'Jarvis' to wake me up.")
     set_state("idle")

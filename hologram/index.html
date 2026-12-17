@@ -59,11 +59,9 @@
             };
 
             socket.onclose = () => {
-                console.log('WebSocket disconnected, attempting to reconnect...');
-                if (reconnectAttempts < maxReconnectAttempts) {
-                    reconnectAttempts++;
-                    setTimeout(connectWebSocket, 2000);
-                }
+                console.log('WebSocket disconnected, retrying in 2 seconds...');
+                currentState = "idle";
+                setTimeout(connectWebSocket, 2000);  // keep retrying until Jarvis is running
             };
 
             socket.onerror = (error) => {
@@ -231,16 +229,17 @@
             ring1.rotation.y += rotationSpeed * 0.5;
             ring2.rotation.y -= rotationSpeed * 0.3;
 
-            // Pulse effect for speaking state
+            // Pulse effect: strong and fast while speaking, gentle otherwise
+            const t = performance.now() / 1000;
             if (currentState === "speaking") {
-                pulseScale += pulseDirection;
-                if (pulseScale > 1.2 || pulseScale < 0.8) {
-                    pulseDirection *= -1;
-                }
-                core.scale.set(pulseScale, pulseScale, pulseScale);
+                pulseScale = 1 + 0.25 * Math.max(currentLevel, 0.5) * Math.abs(Math.sin(t * 9));
+            } else if (currentState === "listening") {
+                pulseScale = 1 + 0.08 * Math.sin(t * 4);
             } else {
-                core.scale.set(1, 1, 1);
+                pulseScale = 1 + 0.04 * Math.sin(t * 1.5);
             }
+            core.scale.set(pulseScale, pulseScale, pulseScale);
+            coreMaterial.emissiveIntensity = currentState === "idle" ? 1.2 : 2.5;
 
             // Animate particles
             const positions = particleSystem.geometry.attributes.position.array;
