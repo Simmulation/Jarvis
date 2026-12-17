@@ -6,4 +6,4 @@ python-dotenv
 edge-tts
 playsound3
 requests
-websockets
+websockets>=13
