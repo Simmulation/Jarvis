@@ -13,6 +13,24 @@
         canvas {
             display: block;
         }
+        #viewports {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            width: 100%;
+            height: 100%;
+        }
+        #viewport-top, #viewport-bottom, #viewport-left, #viewport-right {
+            position: relative;
+        }
+        #viewport-top { grid-area: 1 / 1 / 2 / 3; }
+        #viewport-bottom { grid-area: 2 / 1 / 3 / 3; }
+        #viewport-left { grid-area: 1 / 1 / 3 / 2; }
+        #viewport-right { grid-area: 1 / 2 / 3 / 3; }
+        #viewport-single {
+            width: 100%;
+            height: 100%;
+        }
     </style>
 </head>
 <body>
@@ -216,6 +234,95 @@
             }
         }
 
+        // Viewport mode
+        let viewportMode = 'single'; // 'single', 'pyramid', 'glass'
+        const viewports = {
+            top: { element: document.createElement('div'), renderer: null, camera: null },
+            bottom: { element: document.createElement('div'), renderer: null, camera: null },
+            left: { element: document.createElement('div'), renderer: null, camera: null },
+            right: { element: document.createElement('div'), renderer: null, camera: null }
+        };
+
+        // Create viewports for pyramid mode
+        function createViewports() {
+            const container = document.createElement('div');
+            container.id = 'viewports';
+            document.body.appendChild(container);
+
+            for (const key in viewports) {
+                const viewport = viewports[key];
+                viewport.element.id = `viewport-${key}`;
+                viewport.element.style.position = 'relative';
+                container.appendChild(viewport.element);
+
+                viewport.renderer = new THREE.WebGLRenderer({ antialias: true });
+                viewport.renderer.setSize(window.innerWidth / 2, window.innerHeight / 2);
+                viewport.renderer.setClearColor(0x000000);
+                viewport.element.appendChild(viewport.renderer.domElement);
+
+                viewport.camera = camera.clone();
+            }
+        }
+
+        // Setup glass shader
+        const glassShader = {
+            uniforms: {
+                tDiffuse: { value: null },
+                mirror: { value: 1 }
+            },
+            vertexShader: `
+                varying vec2 vUv;
+                void main() {
+                    vUv = uv;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D tDiffuse;
+                uniform float mirror;
+                varying vec2 vUv;
+                void main() {
+                    vec2 uv = vUv;
+                    if (mirror < 0.0) {
+                        uv.x = 1.0 - uv.x;
+                    }
+                    gl_FragColor = texture2D(tDiffuse, uv);
+                }
+            `
+        };
+
+        // Glass pass
+        let glassPass = null;
+        try {
+            glassPass = new ShaderPass(glassShader);
+        } catch (e) {
+            console.warn("Glass shader failed to load:", e);
+        }
+
+        // Glass composer
+        let glassComposer = null;
+        try {
+            glassComposer = new EffectComposer(renderer);
+            glassComposer.addPass(renderScene);
+            glassComposer.addPass(glassPass);
+        } catch (e) {
+            console.warn("Glass composer failed to load:", e);
+        }
+
+        // Handle key presses
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'p' || event.key === 'P') {
+                viewportMode = viewportMode === 'pyramid' ? 'single' : 'pyramid';
+                if (viewportMode === 'pyramid') {
+                    createViewports();
+                } else {
+                    document.body.removeChild(document.getElementById('viewports'));
+                }
+            } else if (event.key === 'g' || event.key === 'G') {
+                viewportMode = viewportMode === 'glass' ? 'single' : 'glass';
+            }
+        });
+
         // Animation loop
         function animate() {
             requestAnimationFrame(animate);
@@ -296,6 +403,46 @@
             ringRotation += 0.001;
             ring1.rotation.z = ringRotation;
             ring2.rotation.z = -ringRotation;
+
+            // Pyramid mode rendering
+            if (viewportMode === 'pyramid') {
+                const rotations = [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2];
+                const viewportsArray = ['top', 'right', 'bottom', 'left'];
+
+                for (let i = 0; i < 4; i++) {
+                    const viewport = viewports[viewportsArray[i]];
+                    const rotation = rotations[i];
+
+                    // Save current camera state
+                    const currentPosition = camera.position.clone();
+                    const currentRotation = camera.rotation.clone();
+
+                    // Set up viewport camera
+                    viewport.camera.position.copy(currentPosition);
+                    viewport.camera.rotation.copy(currentRotation);
+                    viewport.camera.rotation.y += rotation;
+
+                    // Render to viewport
+                    if (bloomComposer) {
+                        bloomComposer.render();
+                    } else {
+                        viewport.renderer.render(scene, viewport.camera);
+                    }
+
+                    // Restore camera state
+                    camera.position.copy(currentPosition);
+                    camera.rotation.copy(currentRotation);
+                }
+            }
+
+            // Glass mode rendering
+            if (viewportMode === 'glass') {
+                if (glassComposer) {
+                    glassComposer.render();
+                } else {
+                    renderer.render(scene, camera);
+                }
+            }
         }
 
         // Handle window resize
@@ -305,6 +452,16 @@
             renderer.setSize(window.innerWidth, window.innerHeight);
             if (bloomComposer) {
                 bloomComposer.setSize(window.innerWidth, window.innerHeight);
+            }
+            if (glassComposer) {
+                glassComposer.setSize(window.innerWidth, window.innerHeight);
+            }
+
+            if (viewportMode === 'pyramid') {
+                for (const key in viewports) {
+                    const viewport = viewports[key];
+                    viewport.renderer.setSize(window.innerWidth / 2, window.innerHeight / 2);
+                }
             }
         });
 
