@@ -31,9 +31,35 @@
             width: 100%;
             height: 100%;
         }
+        #captions {
+            position: fixed;
+            left: 0; right: 0; bottom: 8%;
+            text-align: center;
+            font-family: "Segoe UI", "Orbitron", sans-serif;
+            letter-spacing: 0.08em;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .caption {
+            margin: 0.4em auto;
+            max-width: 70%;
+            color: #ffd9a0;
+            text-shadow: 0 0 8px #ff8a1f, 0 0 20px #ff5a00;
+            opacity: 0;
+            transition: opacity 1.2s ease;
+        }
+        .caption.show { opacity: 1; transition: opacity 0.3s ease; }
+        #caption-you { font-size: 1.1rem; color: #ffe8c4; }
+        #caption-jarvis { font-size: 1.5rem; }
+        #captions.hidden { display: none; }
+        #captions.mirrored { transform: scaleX(-1); }
     </style>
 </head>
 <body>
+    <div id="captions">
+        <div class="caption" id="caption-you"></div>
+        <div class="caption" id="caption-jarvis"></div>
+    </div>
     <script type="importmap">
         {
             "imports": {
@@ -69,8 +95,12 @@
             socket.onmessage = (event) => {
                 try {
                     const data = JSON.parse(event.data);
-                    currentState = data.state;
-                    currentLevel = data.level;
+                    if (data.type === "text") {
+                        showCaption(data.speaker, data.text);
+                    } else {
+                        currentState = data.state;
+                        currentLevel = data.level;
+                    }
                 } catch (e) {
                     console.error('Error parsing WebSocket message:', e);
                 }
@@ -85,6 +115,17 @@
             socket.onerror = (error) => {
                 console.error('WebSocket error:', error);
             };
+        }
+
+        // Floating captions: what you said and Jarvis's reply, fading after 6 seconds
+        const captionTimers = {};
+        function showCaption(speaker, text) {
+            const el = document.getElementById(speaker === "you" ? "caption-you" : "caption-jarvis");
+            if (!el) return;
+            el.textContent = speaker === "you" ? "“" + text + "”" : text;
+            el.classList.add("show");
+            clearTimeout(captionTimers[speaker]);
+            captionTimers[speaker] = setTimeout(() => el.classList.remove("show"), 6000);
         }
 
         // Connect to WebSocket when page loads
@@ -107,7 +148,7 @@
             renderScene = new RenderPass(scene, camera);
             bloomPass = new UnrealBloomPass(
                 new THREE.Vector2(window.innerWidth, window.innerHeight),
-                1.5, 0.4, 0.85
+                1.1, 0.45, 0.2
             );
             bloomComposer = new EffectComposer(renderer);
             bloomComposer.addPass(renderScene);
@@ -116,123 +157,96 @@
             console.warn("Bloom effect failed to load, using fake glow instead:", e);
         }
 
-        // Arc reactor components
-        const coreGeometry = new THREE.SphereGeometry(1, 32, 32);
-        const coreMaterial = new THREE.MeshPhongMaterial({
-            color: 0x00ffff,
-            emissive: 0x00ffff,
-            emissiveIntensity: 2,
-            shininess: 100
-        });
-        const core = new THREE.Mesh(coreGeometry, coreMaterial);
-        scene.add(core);
+        // ===== Energy orb: fiery core, wireframe globe, light rays, sparks, sweeping arcs =====
+        const ORANGE = 0xff7a1a, GOLD = 0xffb347, HOT = 0xfff1c9;
+        const add = THREE.AdditiveBlending;
+        const orb = new THREE.Group();
+        orb.scale.setScalar(1.6);   // overall size of the orb
+        scene.add(orb);
 
-        const ringGeometry = new THREE.TorusGeometry(2, 0.2, 16, 100);
-        const ringMaterial = new THREE.MeshPhongMaterial({
-            color: 0x00ffff,
-            emissive: 0x00ffff,
-            emissiveIntensity: 1,
-            shininess: 50
-        });
-        const ring1 = new THREE.Mesh(ringGeometry, ringMaterial);
-        ring1.rotation.x = Math.PI / 2;
-        scene.add(ring1);
+        // Bright white-hot core
+        const coreMaterial = new THREE.MeshBasicMaterial({ color: HOT });
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.3, 32, 32), coreMaterial);
+        orb.add(core);
 
-        const ring2 = new THREE.Mesh(ringGeometry, ringMaterial);
-        ring2.rotation.x = Math.PI / 2;
-        ring2.scale.set(1, 1, 0.5);
-        scene.add(ring2);
+        // Wireframe globe (two layers turning in different directions)
+        const globeMat = new THREE.LineBasicMaterial({ color: ORANGE, transparent: true, opacity: 0.75, blending: add });
+        const globe = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.7, 1)), globeMat);
+        orb.add(globe);
+        const globe2Mat = new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.35, blending: add });
+        const globe2 = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.95, 0)), globe2Mat);
+        orb.add(globe2);
 
-        // Fake glow (used if bloom fails)
-        const glowGeometry = new THREE.PlaneGeometry(10, 10);
-        const glowMaterial = new THREE.MeshBasicMaterial({
-            color: 0x00ffff,
-            transparent: true,
-            opacity: 0.5,
-            blending: THREE.AdditiveBlending
-        });
-        const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+        // Great circles around the globe
+        const circles = [];
+        for (let i = 0; i < 4; i++) {
+            const pts = new THREE.EllipseCurve(0, 0, 2.2 + i * 0.12, 2.2 + i * 0.12).getPoints(128).map(p => new THREE.Vector3(p.x, p.y, 0));
+            const c = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+                new THREE.LineBasicMaterial({ color: i % 2 ? GOLD : ORANGE, transparent: true, opacity: 0.55, blending: add }));
+            c.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
+            c.userData.spin = (Math.random() - 0.5) * 0.01;
+            orb.add(c);
+            circles.push(c);
+        }
+
+        // Light rays bursting from the center
+        const rays = [];
+        const rayMat = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.85, blending: add, depthWrite: false });
+        for (let i = 0; i < 18; i++) {
+            const holder = new THREE.Group();
+            const ray = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1, 0.045), rayMat);
+            ray.position.y = 0.5;               // grows outward from the center
+            holder.add(ray);
+            holder.rotation.z = (i / 18) * Math.PI * 2 + Math.random() * 0.3;
+            holder.rotation.x = (Math.random() - 0.5) * 0.6;
+            holder.userData = { base: 2.4 + Math.random() * 1.8, phase: Math.random() * 10, speed: 2 + Math.random() * 3 };
+            orb.add(holder);
+            rays.push(holder);
+        }
+
+        // Sweeping arcs
+        const arc1 = new THREE.Mesh(new THREE.TorusGeometry(3.0, 0.09, 12, 160, Math.PI * 0.9),
+            new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.9, blending: add }));
+        arc1.rotation.x = 0.15;
+        orb.add(arc1);
+        const arc2 = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.06, 12, 160, Math.PI * 0.55),
+            new THREE.MeshBasicMaterial({ color: ORANGE, transparent: true, opacity: 0.85, blending: add }));
+        arc2.rotation.set(-0.2, 0.25, 2.5);
+        orb.add(arc2);
+
+        // Fake glow (used only if real bloom failed)
+        const glow = new THREE.Mesh(new THREE.CircleGeometry(4, 64),
+            new THREE.MeshBasicMaterial({ color: ORANGE, transparent: true, opacity: 0.25, blending: add }));
         glow.position.z = -1;
+        glow.visible = !bloomComposer;
         scene.add(glow);
 
-        // Particles
-        const particleCount = 200;
-        const particles = new THREE.BufferGeometry();
-        const positions = new Float32Array(particleCount * 3);
-        const colors = new Float32Array(particleCount * 3);
-        const sizes = new Float32Array(particleCount);
-
-        for (let i = 0; i < particleCount; i++) {
-            positions[i * 3] = (Math.random() - 0.5) * 5;
-            positions[i * 3 + 1] = (Math.random() - 0.5) * 5;
-            positions[i * 3 + 2] = (Math.random() - 0.5) * 5;
-
-            colors[i * 3] = 0;
-            colors[i * 3 + 1] = 1;
-            colors[i * 3 + 2] = 1;
-
-            sizes[i] = Math.random() * 0.1;
+        // Sparks orbiting on a shell around the globe
+        const sparkCount = 900;
+        const sparkGeo = new THREE.BufferGeometry();
+        const sparkPos = new Float32Array(sparkCount * 3);
+        const sparkCol = new Float32Array(sparkCount * 3);
+        const sparks = [];
+        for (let i = 0; i < sparkCount; i++) {
+            sparks.push({
+                r: 2.1 + Math.random() * 1.3,
+                theta: Math.random() * Math.PI * 2,
+                phi: Math.acos(2 * Math.random() - 1),
+                speed: 0.002 + Math.random() * 0.006
+            });
+            const warm = Math.random();
+            sparkCol[i * 3] = 1.0;
+            sparkCol[i * 3 + 1] = 0.45 + warm * 0.45;
+            sparkCol[i * 3 + 2] = 0.1 + warm * 0.25;
         }
+        sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+        sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+        const sparkSystem = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+            size: 0.05, vertexColors: true, transparent: true, opacity: 0.9, blending: add, depthWrite: false
+        }));
+        orb.add(sparkSystem);
 
-        particles.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        particles.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-        particles.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-
-        const particleMaterial = new THREE.PointsMaterial({
-            size: 0.1,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.8,
-            blending: THREE.AdditiveBlending
-        });
-
-        const particleSystem = new THREE.Points(particles, particleMaterial);
-        scene.add(particleSystem);
-
-        // Lighting
-        const ambientLight = new THREE.AmbientLight(0x111111);
-        scene.add(ambientLight);
-
-        const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
-        directionalLight.position.set(1, 1, 1);
-        scene.add(directionalLight);
-
-        // Camera position - moved back to see the orb
         camera.position.z = 15;
-
-        // Animation parameters
-        let rotationSpeed = 0.005;
-        let ringRotation = 0;
-        let pulseScale = 1;
-        let pulseDirection = 0.01;
-        let particleSwirl = 0;
-        let particleSwirlSpeed = 0.01;
-
-        // State-specific animation parameters
-        function updateAnimationParameters() {
-            switch (currentState) {
-                case "idle":
-                    rotationSpeed = 0.002;
-                    ringRotation = 0;
-                    pulseDirection = 0.005;
-                    particleSwirlSpeed = 0.005;
-                    break;
-                case "listening":
-                    rotationSpeed = 0.01;
-                    ringRotation = 0;
-                    pulseDirection = 0.01;
-                    particleSwirlSpeed = 0.01;
-                    break;
-                case "thinking":
-                    rotationSpeed = 0.005;
-                    particleSwirlSpeed = 0.02;
-                    break;
-                case "speaking":
-                    rotationSpeed = 0.005;
-                    pulseDirection = currentLevel * 0.02;
-                    break;
-            }
-        }
 
         // ---- Display modes: single, pyramid (P key), glass (G key) ----
         // The glowing scene is rendered once into a texture, then drawn on
@@ -279,6 +293,11 @@
             if (bloomComposer) bloomComposer.setSize(sw, sh);
             fallbackTarget.setSize(sw, sh);
 
+            // Captions: hidden in pyramid mode, mirrored in glass mode
+            const captions = document.getElementById("captions");
+            captions.classList.toggle("hidden", viewMode === 'pyramid');
+            captions.classList.toggle("mirrored", viewMode === 'glass');
+
             quads.forEach(q => { q.visible = false; });
             if (viewMode === 'pyramid') {
                 const s = sw;
@@ -314,76 +333,56 @@
         // Animation loop
         function animate() {
             requestAnimationFrame(animate);
-
-            updateAnimationParameters();
-
-            // Rotate core
-            core.rotation.y += rotationSpeed;
-
-            // Rotate rings
-            ring1.rotation.y += rotationSpeed * 0.5;
-            ring2.rotation.y -= rotationSpeed * 0.3;
-
-            // Pulse effect: strong and fast while speaking, gentle otherwise
             const t = performance.now() / 1000;
-            if (currentState === "speaking") {
-                pulseScale = 1 + 0.25 * Math.max(currentLevel, 0.5) * Math.abs(Math.sin(t * 9));
-            } else if (currentState === "listening") {
-                pulseScale = 1 + 0.08 * Math.sin(t * 4);
-            } else {
-                pulseScale = 1 + 0.04 * Math.sin(t * 1.5);
-            }
-            core.scale.set(pulseScale, pulseScale, pulseScale);
-            coreMaterial.emissiveIntensity = currentState === "idle" ? 1.2 : 2.5;
 
-            // Animate particles
-            const positions = particleSystem.geometry.attributes.position.array;
+            // How lively the orb is in each state
+            const speed = { idle: 0.6, listening: 1.6, thinking: 2.4, speaking: 1.3 }[currentState] || 0.6;
+            const energy = currentState === "speaking" ? Math.max(currentLevel, 0.5) * Math.abs(Math.sin(t * 9))
+                         : currentState === "idle" ? 0.15 : 0.4;
 
-            if (currentState === "thinking") {
-                // Swirl particles inward
-                particleSwirl += particleSwirlSpeed;
-                for (let i = 0; i < positions.length; i += 3) {
-                    const x = positions[i];
-                    const y = positions[i + 1];
-                    const z = positions[i + 2];
+            // Core pulse
+            const pulse = 1 + 0.12 * energy + 0.04 * Math.sin(t * 2);
+            core.scale.setScalar(pulse);
+            const bright = currentState === "idle" ? 0.4 : 0.6;   // core brightness (lower = dimmer)
+            coreMaterial.color.setRGB(1.0 * bright, 0.7 * bright, 0.4 * bright);
 
-                    // Move particles toward center
-                    positions[i] = x * 0.98;
-                    positions[i + 1] = y * 0.98;
-                    positions[i + 2] = z * 0.98;
+            // Globe and circles turn
+            globe.rotation.y += 0.004 * speed;
+            globe.rotation.x += 0.0015 * speed;
+            globe2.rotation.y -= 0.003 * speed;
+            globe2.rotation.z += 0.002 * speed;
+            circles.forEach(c => { c.rotation.z += c.userData.spin * speed; c.rotation.y += c.userData.spin * 0.5 * speed; });
 
-                    // Add swirl motion
-                    positions[i] += Math.sin(particleSwirl + i) * 0.01;
-                    positions[i + 1] += Math.cos(particleSwirl + i) * 0.01;
+            // Rays flicker and stretch, longer while speaking
+            rays.forEach(h => {
+                const u = h.userData;
+                const flick = 0.75 + 0.25 * Math.sin(t * u.speed * speed + u.phase);
+                h.children[0].scale.y = u.base * flick * (1 + energy * 0.6);
+                h.children[0].position.y = h.children[0].scale.y / 2;
+                h.rotation.z += 0.0015 * speed;
+            });
+            rayMat.opacity = currentState === "idle" ? 0.45 : 0.9;
 
-                    // Keep particles within bounds
-                    if (Math.abs(positions[i]) > 5) positions[i] = Math.sign(positions[i]) * 5;
-                    if (Math.abs(positions[i + 1]) > 5) positions[i + 1] = Math.sign(positions[i + 1]) * 5;
-                    if (Math.abs(positions[i + 2]) > 5) positions[i + 2] = Math.sign(positions[i + 2]) * 5;
+            // Arcs sweep around
+            arc1.rotation.z += 0.012 * speed;
+            arc2.rotation.z -= 0.018 * speed;
+
+            // Sparks orbit; while thinking they spiral inward
+            for (let i = 0; i < sparkCount; i++) {
+                const p = sparks[i];
+                p.theta += p.speed * speed;
+                if (currentState === "thinking") {
+                    p.r -= 0.012;
+                    if (p.r < 0.6) p.r = 2.1 + Math.random() * 1.3;
+                } else if (p.r < 2.1) {
+                    p.r += 0.03;
                 }
-            } else {
-                // Normal particle movement
-                for (let i = 0; i < positions.length; i += 3) {
-                    positions[i] += (Math.random() - 0.5) * 0.02;
-                    positions[i + 1] += (Math.random() - 0.5) * 0.02;
-                    positions[i + 2] += (Math.random() - 0.5) * 0.02;
-
-                    // Keep particles within bounds
-                    if (positions[i] > 5) positions[i] = -5;
-                    if (positions[i] < -5) positions[i] = 5;
-                    if (positions[i + 1] > 5) positions[i + 1] = -5;
-                    if (positions[i + 1] < -5) positions[i + 1] = 5;
-                    if (positions[i + 2] > 5) positions[i + 2] = -5;
-                    if (positions[i + 2] < -5) positions[i + 2] = 5;
-                }
+                const sp = Math.sin(p.phi);
+                sparkPos[i * 3] = p.r * sp * Math.cos(p.theta);
+                sparkPos[i * 3 + 1] = p.r * Math.cos(p.phi);
+                sparkPos[i * 3 + 2] = p.r * sp * Math.sin(p.theta);
             }
-
-            particleSystem.geometry.attributes.position.needsUpdate = true;
-
-            // Additional rotation for the whole scene
-            ringRotation += 0.001;
-            ring1.rotation.z = ringRotation;
-            ring2.rotation.z = -ringRotation;
+            sparkGeo.attributes.position.needsUpdate = true;
 
             // Render the glowing scene into a texture, then show it in the current mode
             let texture;

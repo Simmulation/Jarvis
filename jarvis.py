@@ -57,6 +57,7 @@ def listen():
 
 def speak(text):
     print(f"Jarvis: {text}")
+    send_text("jarvis", text)
     set_state("speaking", 0.7)
 
     try:
@@ -139,6 +140,16 @@ def set_state(state, level=0):
     except Exception as e:
         print(f"Hologram update failed: {e}")
 
+def send_text(speaker, text):
+    # Show spoken text on the hologram page ("you" or "jarvis")
+    if websocket_loop is None:
+        return
+    message = json.dumps({"type": "text", "speaker": speaker, "text": text})
+    try:
+        asyncio.run_coroutine_threadsafe(broadcast(message), websocket_loop)
+    except Exception as e:
+        print(f"Hologram text failed: {e}")
+
 async def broadcast(message):
     if websocket_clients:
         await asyncio.gather(
@@ -208,6 +219,7 @@ def main():
                 set_state("idle")
                 break
 
+            send_text("you", command)
             hermes_reply = send_to_hermes(command)
 
             if hermes_reply is not None:
