@@ -13,6 +13,10 @@ import tempfile
 import threading
 import websockets
 import json
+import re
+import sys
+import glob
+import numpy as np
 
 # Load environment variables
 load_dotenv()
@@ -38,22 +42,93 @@ def play_beep():
     # Play a short beep sound (1000Hz for 50ms)
     winsound.Beep(1000, 50)
 
+# ===== Hearing: Whisper on the GPU, with CPU and Google as backups =====
+WHISPER_GPU_MODEL = "large-v3-turbo"   # most accurate, fast on an RTX 4080
+WHISPER_CPU_MODEL = "small.en"         # backup if the GPU libraries can't load
+
+recognizer = sr.Recognizer()
+recognizer.pause_threshold = 0.8       # seconds of silence that ends a sentence
+whisper_model = None
+
+# Phrases Whisper sometimes "hears" in pure noise; ignore them
+WHISPER_NOISE = {"you", "thank you", "thanks for watching", "thank you for watching", "bye", "uh", "um"}
+
+def _add_cuda_dll_folders():
+    # The NVIDIA libraries installed by pip keep their DLLs in site-packages\nvidia\*\bin.
+    # Windows doesn't look there by itself, so point it at them.
+    for base in sys.path:
+        for folder in glob.glob(os.path.join(base, "nvidia", "*", "bin")):
+            try:
+                os.add_dll_directory(folder)
+                os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+            except (OSError, AttributeError):
+                pass
+
+def load_whisper():
+    global whisper_model
+    try:
+        _add_cuda_dll_folders()
+        from faster_whisper import WhisperModel
+    except Exception as e:
+        print(f"Whisper not available ({e}). Using Google speech recognition.")
+        return
+
+    silence = np.zeros(16000, dtype=np.float32)
+    try:
+        print(f"Loading Whisper '{WHISPER_GPU_MODEL}' on the GPU (first time downloads ~1.6 GB)...")
+        model = WhisperModel(WHISPER_GPU_MODEL, device="cuda", compute_type="float16")
+        list(model.transcribe(silence, language="en")[0])  # test run: proves the GPU libraries load
+        whisper_model = model
+        print("Whisper hearing online (GPU).")
+        return
+    except Exception as e:
+        print(f"GPU Whisper unavailable ({e}).")
+
+    try:
+        print(f"Loading Whisper '{WHISPER_CPU_MODEL}' on the CPU...")
+        model = WhisperModel(WHISPER_CPU_MODEL, device="cpu", compute_type="int8")
+        list(model.transcribe(silence, language="en")[0])
+        whisper_model = model
+        print("Whisper hearing online (CPU).")
+    except Exception as e:
+        print(f"CPU Whisper unavailable ({e}). Using Google speech recognition.")
+
+def calibrate_microphone():
+    with sr.Microphone() as source:
+        print("Calibrating microphone for background noise... stay quiet for a second.")
+        recognizer.adjust_for_ambient_noise(source, duration=1)
+
+def clean_text(text):
+    # Lowercase and drop punctuation (Whisper writes "Jarvis, what's my name?")
+    text = re.sub(r"[^\w\s']", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+def transcribe(audio):
+    if whisper_model is None:
+        return recognizer.recognize_google(audio)
+    raw = audio.get_raw_data(convert_rate=16000, convert_width=2)
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    segments, _ = whisper_model.transcribe(samples, language="en", beam_size=5, vad_filter=True)
+    return " ".join(segment.text for segment in segments)
+
 def listen():
-    recognizer = sr.Recognizer()
     with sr.Microphone() as source:
         print("Listening...")
         set_state("listening")
         audio = recognizer.listen(source)
 
     try:
-        text = recognizer.recognize_google(audio)
-        print(f"You said: {text}")
-        return text.lower()
+        text = clean_text(transcribe(audio))
     except sr.UnknownValueError:
         return ""
-    except sr.RequestError as e:
-        print(f"Could not request results; {e}")
+    except Exception as e:
+        print(f"Could not understand audio: {e}")
         return ""
+
+    if not text or text in WHISPER_NOISE:
+        return ""
+    print(f"You said: {text}")
+    return text
 
 def speak(text):
     print(f"Jarvis: {text}")
@@ -187,6 +262,9 @@ def main():
     websocket_thread = threading.Thread(target=start_websocket_server, daemon=True)
     websocket_thread.start()
     time.sleep(1)  # give the hologram link a moment to start
+
+    load_whisper()
+    calibrate_microphone()
 
     speak("Hello, sir. I'm online and ready. Say 'Jarvis' to wake me up.")
     set_state("idle")
